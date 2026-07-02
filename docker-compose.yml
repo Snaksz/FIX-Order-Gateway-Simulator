@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER:-oms}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-oms}
+      POSTGRES_DB: ${DB_NAME:-oms}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-oms}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  gateway:
+    build: ./gateway
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-oms}
+      DB_USER: ${DB_USER:-oms}
+      DB_PASSWORD: ${DB_PASSWORD:-oms}
+      FIX_ACCEPT_PORT: "9878"
+      API_PORT: "7070"
+    ports:
+      - "9878:9878"   # FIX acceptor
+      - "7070:7070"   # REST + WebSocket API
+
+  dashboard:
+    build: ./dashboard
+    depends_on:
+      - gateway
+    environment:
+      VITE_API_BASE: http://localhost:7070
+    ports:
+      - "5173:5173"
+
+  # Run on demand:  docker compose run --rm sim-client --scenario partial-fill
+  sim-client:
+    build: ./sim-client
+    depends_on:
+      - gateway
+    environment:
+      FIX_HOST: gateway
+      FIX_PORT: "9878"
+    profiles: ["tools"]
+
+volumes:
+  pgdata:
